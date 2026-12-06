@@ -272,3 +272,21 @@ test('JSON errors are clear, including very deep nesting', async () => {
   }
   await assert.rejects(() => run('json-minify', '['.repeat(50000) + ']'.repeat(50000)), /nested too deeply/);
 });
+
+test('size limit: a zip bomb is stopped instead of filling memory', async () => {
+  const bomb = require('node:zlib').gzipSync(Buffer.alloc(100 * 1024 * 1024)); // 100 MB of zeros, ~100 KB gzipped
+  assert.ok(bomb.length < 200 * 1024);
+  await assert.rejects(() => C.run('gunzip', bomb), /larger than 64 MB/);
+  // smart decode tries gunzip on gzip data: it must give up cleanly too
+  const r = await C.autoDecode(new Uint8Array(bomb));
+  assert.deepEqual(r.steps, []);
+});
+
+test('size limit: repeated growing steps stop with a clear error', async () => {
+  let cur = new Uint8Array(1024 * 1024);
+  let steps = 0, err = null;
+  try { for (; steps < 100; steps++) cur = await C.run('base64-encode', cur); } catch (e) { err = e; }
+  assert.ok(err, 'expected the chain to stop');
+  assert.match(err.message, /64 MB/);
+  assert.ok(steps > 3 && steps < 20, 'stopped after ' + steps + ' steps');
+});

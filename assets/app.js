@@ -251,6 +251,7 @@
       + (hadKeys ? ' Keys are not included in the link.' : '')
       + (url.length > 8000 ? ` The link is long (${url.length} characters) and some apps may cut it off.` : ''));
   }
+  const MAX_SHARED_STEPS = 100; // a link with thousands of steps would make the page crawl
   function loadFromHash() {
     const m = /^#s=([\w-]+)$/.exec(location.hash);
     if (!m) return false;
@@ -259,7 +260,10 @@
       if (typeof d.i !== 'string' || !Array.isArray(d.s)) return false;
       modeEl.value = d.m === 'hex' ? 'hex' : 'text';
       inputEl.value = d.i;
-      state.steps = d.s.filter((id) => C.get(id)).map(newStep);
+      setStatus('');
+      const ids = d.s.filter((id) => typeof id === 'string' && C.get(id));
+      state.steps = ids.slice(0, MAX_SHARED_STEPS).map(newStep);
+      if (ids.length > MAX_SHARED_STEPS) setStatus(`This link had ${ids.length} steps; only the first ${MAX_SHARED_STEPS} were loaded.`, true);
       return true;
     } catch (e) { return false; }
   }
@@ -312,7 +316,7 @@
   // Opening another share link in an already-open tab only changes the hash: reload the state then.
   window.addEventListener('hashchange', () => {
     if (!loadFromHash()) return;
-    setStatus('Loaded from share link.');
+    if (!statusEl.textContent) setStatus('Loaded from share link.'); // keep a warning set while loading
     renderSteps();
     recompute();
   });

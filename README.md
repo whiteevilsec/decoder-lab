@@ -23,6 +23,7 @@ No backend, no tracking, no uploads: paste a token, cookie or payload and peel i
 - **Share links**: the state is stored in the URL fragment (never sent to a server).
 - Zero dependencies, no build step. Plain HTML, CSS and JS.
 - **Locked down**: a Content Security Policy stops the page from loading outside code or sending data anywhere.
+- **Safe with hostile input**: each step is limited to 64 MB, zip bombs are stopped, and share links load at most 100 steps.
 
 ## Privacy
 

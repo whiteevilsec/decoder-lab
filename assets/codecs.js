@@ -27,6 +27,9 @@
   const bytesToHex = (b) => Array.from(b, hex2).join('');
   const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const fail = (msg) => { throw new Error(msg); };
+  /** Largest result any single step may produce. Keeps a hostile share link or zip bomb from freezing the tab. */
+  const MAX_OUTPUT_MB = 64;
+  const MAX_OUTPUT = MAX_OUTPUT_MB * 1024 * 1024;
   const isHexByte = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
   const hexPair = (a, c) => parseInt(String.fromCharCode(a, c), 16);
   function concat(parts) {
@@ -86,23 +89,13 @@
 
   /* ---------- Base64 / Base64URL / Base32 ---------- */
   const A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  /** Uses the built-in btoa on chunks (a multiple of 3 bytes, so the pieces join cleanly): far faster on big data. */
   function b64encode(b, url) {
-    const t = url ? A64.slice(0, 62) + '-_' : A64;
-    let o = '';
-    let i = 0;
-    for (; i + 2 < b.length; i += 3) {
-      const n = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2];
-      o += t[n >> 18] + t[(n >> 12) & 63] + t[(n >> 6) & 63] + t[n & 63];
-    }
-    const r = b.length - i;
-    if (r === 1) {
-      const n = b[i] << 16;
-      o += t[n >> 18] + t[(n >> 12) & 63] + (url ? '' : '==');
-    } else if (r === 2) {
-      const n = (b[i] << 16) | (b[i + 1] << 8);
-      o += t[n >> 18] + t[(n >> 12) & 63] + t[(n >> 6) & 63] + (url ? '' : '=');
-    }
-    return o;
+    const CHUNK = 3 * 32768;
+    const parts = [];
+    for (let i = 0; i < b.length; i += CHUNK) parts.push(btoa(latin1(b.subarray(i, i + CHUNK))));
+    const o = parts.join('');
+    return url ? o.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : o;
   }
   function b64decode(str) {
     let s = str.replace(/^\s*data:[^,]*;base64,/i, '').replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
@@ -406,13 +399,24 @@
   const KEY_PARAM = [{ name: 'key', label: 'Secret key', placeholder: 'HMAC secret, e.g. your-256-bit-secret' }];
 
   /* ---------- Compression (browser CompressionStream / Node 18+) ---------- */
+  /** Streams through (de)compression and stops at MAX_OUTPUT, so a small "zip bomb" cannot eat all memory. */
   async function pipe(bytes, stream) {
+    const chunks = [];
+    let total = 0, tooBig = false;
     try {
-      const rs = new Blob([bytes]).stream().pipeThrough(stream);
-      return new Uint8Array(await new Response(rs).arrayBuffer());
+      const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > MAX_OUTPUT) { tooBig = true; reader.cancel().catch(() => {}); break; }
+        chunks.push(value);
+      }
     } catch (e) {
       return fail('Compression error: input is not valid data for this format');
     }
+    if (tooBig) fail(`Decompressed data is larger than ${MAX_OUTPUT_MB} MB, stopped (possible zip bomb)`);
+    return concat(chunks);
   }
   const unzipWith = (fmt) => (b) => pipe(b, new DecompressionStream(fmt));
   const zipWith = (fmt) => (b) => pipe(b, new CompressionStream(fmt));
@@ -525,8 +529,17 @@
   async function run(id, bytes, params) {
     const c = BY_ID.get(id);
     if (!c) fail('Unknown operation: ' + id);
-    const out = await (c.params ? c.fn(bytes, params || {}) : c.fn(bytes));
-    return out instanceof Uint8Array ? out : toBytes(String(out));
+    let out;
+    try { out = await (c.params ? c.fn(bytes, params || {}) : c.fn(bytes)); }
+    catch (e) {
+      // e.g. "Invalid string length" when an encoder's result would exceed what the browser can hold
+      if (e instanceof RangeError) fail(`Result is too large to process (limit ${MAX_OUTPUT_MB} MB)`);
+      throw e;
+    }
+    out = out instanceof Uint8Array ? out : toBytes(String(out));
+    // Repeated growing steps (e.g. 100 x Base64 encode) would otherwise freeze or crash the tab.
+    if (out.length > MAX_OUTPUT) fail(`Result is ${Math.round(out.length / 1048576)} MB, over the ${MAX_OUTPUT_MB} MB limit: stopped here`);
+    return out;
   }
 
   /* ---------- Smart detection (heuristic) ---------- */
