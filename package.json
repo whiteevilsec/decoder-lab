@@ -4,6 +4,6 @@
   "description": "Burp-style encoder/decoder/hash tool that runs 100% client-side. Host free on GitHub Pages.",
   "scripts": { "test": "node --test", "start": "python3 -m http.server 8080" },
   "engines": { "node": ">=18" },
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "keywords": ["burp-suite", "decoder", "encoder", "base64", "security", "pentest", "ctf", "appsec"]
 }

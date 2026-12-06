@@ -1,7 +1,7 @@
 # Decoder Lab
 
 [![CI](https://github.com/whiteevilsec/decoder-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/whiteevilsec/decoder-lab/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
 
 A free, Burp Suite Decoder-style encoder / decoder / hash tool that runs **100% in your browser**.
 No backend, no tracking, no uploads: paste a token, cookie or payload and peel it apart layer by layer.
@@ -80,4 +80,11 @@ Then add a test in `tests/codecs.test.js`. Pull requests are welcome.
 
 ## License
 
-[MIT](LICENSE) (c) 2026 Rajnish Anand
+Copyright (c) 2026 Rajnish Anand. Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+- **Free** for personal use, study, research, hobby projects, CTFs, and for charities, schools,
+  public research and government organizations.
+- **Commercial use is not allowed** under this license (for example inside a company's paid work,
+  or built into a product or service that is sold). For a commercial license, contact the author
+  via [GitHub](https://github.com/whiteevilsec).
+- If you share or modify it, include the [LICENSE](LICENSE) file (with its `Required Notice:` line).

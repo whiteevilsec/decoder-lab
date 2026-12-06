@@ -1,4 +1,4 @@
-/*! Decoder Lab - codec engine. MIT License. Works in the browser and in Node (>=18). */
+/*! Decoder Lab - codec engine. PolyForm Noncommercial License 1.0.0 (see LICENSE). Works in the browser and in Node (>=18). */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;

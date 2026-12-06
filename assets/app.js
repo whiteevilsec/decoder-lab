@@ -1,4 +1,4 @@
-/*! Decoder Lab - UI. MIT License. */
+/*! Decoder Lab - UI. PolyForm Noncommercial License 1.0.0 (see LICENSE). */
 (() => {
   'use strict';
   const C = window.Codecs;

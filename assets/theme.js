@@ -1,4 +1,4 @@
-/*! Decoder Lab - applies the saved or system theme before the page is drawn, so there is no flash. MIT License. */
+/*! Decoder Lab - applies the saved or system theme before the page is drawn, so there is no flash. PolyForm Noncommercial License 1.0.0 (see LICENSE). */
 (function () {
   'use strict';
   var t = null;
