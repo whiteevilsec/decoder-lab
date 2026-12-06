@@ -78,7 +78,7 @@
     const results = [];
     for (const step of state.steps) {
       if (cur === null) { results.push({ skipped: true }); continue; }
-      try { cur = await C.run(step.id, cur); results.push({ bytes: cur }); }
+      try { cur = await C.run(step.id, cur, step.params); results.push({ bytes: cur }); }
       catch (e) { results.push({ error: e.message || String(e) }); cur = null; }
       if (token !== runId) return;
     }
@@ -133,7 +133,25 @@
       seg.append(bText, bHex);
       syncSeg();
 
-      const select = buildSelect(step.id, (v) => { step.id = v; setStatus(''); recompute(); }, `Operation for step ${i + 1}`);
+      // Settings box (e.g. the secret key for JWT signing). Values live in step.params, so switching
+      // between HS256 / HS384 / HS512 keeps the key that was typed.
+      const paramsBox = el('div', { class: 'params' });
+      const fillParams = () => {
+        const defs = (C.get(step.id) || {}).params || [];
+        paramsBox.hidden = !defs.length;
+        paramsBox.replaceChildren(...defs.map((d) => {
+          const input = el('input', {
+            type: 'text', class: 'param', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
+            placeholder: d.placeholder || '', 'aria-label': `${d.label} for step ${i + 1}`,
+          });
+          input.value = step.params[d.name] || '';
+          input.addEventListener('input', () => { step.params[d.name] = input.value; recompute(); });
+          return el('label', { class: 'param-row' }, el('span', { text: d.label }), input);
+        }));
+      };
+      fillParams();
+
+      const select = buildSelect(step.id, (v) => { step.id = v; setStatus(''); fillParams(); recompute(); }, `Operation for step ${i + 1}`);
 
       const copy = el('button', { class: 'btn small', type: 'button', text: 'Copy', onclick: () => copyText(out.value) });
       const reuse = el('button', {
@@ -149,7 +167,7 @@
       const head = el('div', { class: 'card-head' },
         el('div', { class: 'lead' }, el('span', { class: 'badge', text: String(i + 1) }), select),
         el('div', { class: 'controls' }, seg, copy, reuse, remove));
-      const card = el('section', { class: 'card step' }, head, out, meta);
+      const card = el('section', { class: 'card step' }, head, paramsBox, out, meta);
       stepsEl.append(card);
       return { card, out, meta };
     });
@@ -171,14 +189,28 @@
     try { return await parseInput(); } catch (e) { return null; }
   }
 
+  const newStep = (id) => ({ id, view: 'text', params: {} });
+
+  /** After a JWT decode step, the natural next step is re-encoding it with the same algorithm. */
+  function jwtReencodeFor(bytes) {
+    try {
+      const o = JSON.parse(C.util.text(bytes));
+      if (!o || !o.header || typeof o.header !== 'object' || !('payload' in o)) return null;
+      const alg = String(o.header.alg || '');
+      if (alg.toLowerCase() === 'none') return 'jwt-encode-none';
+      return /^HS(256|384|512)$/.test(alg) ? 'jwt-sign-' + alg.toLowerCase() : 'jwt-sign-hs256';
+    } catch (e) { return null; }
+  }
+
   async function addStep() {
     let id = 'base64-decode';
     const end = await endBytes();
     if (end) {
       const s = await C.suggest(end);
       if (s.length) id = s[0].id;
+      else id = jwtReencodeFor(end) || id;
     }
-    state.steps.push({ id, view: 'text' });
+    state.steps.push(newStep(id));
     renderSteps();
     recompute();
   }
@@ -188,7 +220,7 @@
     try { start = await parseInput(); } catch (e) { setStatus(e.message, true); return; }
     const { steps } = await C.autoDecode(start);
     if (!steps.length) { setStatus('Nothing recognisable to decode. Add a step manually.', true); return; }
-    state.steps = steps.map((id) => ({ id, view: 'text' }));
+    state.steps = steps.map(newStep);
     renderSteps();
     await recompute();
     setStatus(`Applied ${steps.length} step${steps.length > 1 ? 's' : ''}: ` + steps.map((id) => C.get(id).label).join(' > '));
@@ -199,7 +231,10 @@
     const payload = JSON.stringify({ m: modeEl.value, i: inputEl.value, s: state.steps.map((s) => s.id) });
     const frag = C.util.b64encode(C.util.toBytes(payload), true);
     const url = location.href.split('#')[0] + '#s=' + frag;
-    copyText(url).then(() => setStatus('Share link copied. It contains your input; do not share secrets.'));
+    // Step settings such as signing keys are deliberately left out of share links.
+    const hadKeys = state.steps.some((s) => Object.values(s.params).some(Boolean));
+    copyText(url).then(() => setStatus('Share link copied. It contains your input; do not share secrets.'
+      + (hadKeys ? ' Keys are not included in the link.' : '')));
   }
   function loadFromHash() {
     const m = /^#s=([\w-]+)$/.exec(location.hash);
@@ -209,7 +244,7 @@
       if (typeof d.i !== 'string' || !Array.isArray(d.s)) return false;
       modeEl.value = d.m === 'hex' ? 'hex' : 'text';
       inputEl.value = d.i;
-      state.steps = d.s.filter((id) => C.get(id)).map((id) => ({ id, view: 'text' }));
+      state.steps = d.s.filter((id) => C.get(id)).map(newStep);
       return true;
     } catch (e) { return false; }
   }

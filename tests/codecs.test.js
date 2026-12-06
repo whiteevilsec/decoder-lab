@@ -182,3 +182,41 @@ test('every example in the page dropdown is decoded by smart decode', async () =
     assert.ok(r.steps.length > 0, `example "${label}" is not decoded`);
   }
 });
+
+test('jwt sign: decode then re-sign with the right key reproduces the original token', async () => {
+  const tok = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  const decoded = await C.run('jwt-decode', b(tok));
+  assert.equal(s(await C.run('jwt-sign-hs256', decoded, { key: 'your-256-bit-secret' })), tok);
+});
+
+test('jwt sign: HS256/384/512 match Node crypto HMAC and set alg', async () => {
+  const payload = b('{"user":"admin","role":"superuser"}');
+  for (const bits of [256, 384, 512]) {
+    const tok = s(await C.run('jwt-sign-hs' + bits, payload, { key: 'k3y' }));
+    const [h, p, sig] = tok.split('.');
+    assert.deepEqual(JSON.parse(Buffer.from(h, 'base64url')), { alg: 'HS' + bits, typ: 'JWT' });
+    assert.deepEqual(JSON.parse(Buffer.from(p, 'base64url')), { user: 'admin', role: 'superuser' });
+    assert.equal(sig, crypto.createHmac('sha' + bits, 'k3y').update(h + '.' + p).digest('base64url'), 'HS' + bits);
+  }
+});
+
+test('jwt sign: edited payload is signed, missing key and bad JSON give clear errors', async () => {
+  const edited = b(JSON.stringify({ header: { alg: 'HS256', typ: 'JWT' }, payload: { role: 'admin' }, signature: 'old' }));
+  const tok = s(await C.run('jwt-sign-hs256', edited, { key: 'secret' }));
+  assert.deepEqual(JSON.parse(await run('jwt-decode', tok)).payload, { role: 'admin' });
+  await assert.rejects(() => C.run('jwt-sign-hs256', edited, {}), /secret key/);
+  await assert.rejects(() => C.run('jwt-sign-hs256', edited), /secret key/);
+  await assert.rejects(() => C.run('jwt-sign-hs256', b('not json'), { key: 'x' }), /JSON/);
+  await assert.rejects(() => C.run('jwt-sign-hs256', b('[1,2]'), { key: 'x' }), /JSON object/);
+});
+
+test('jwt unsigned: alg none, empty signature, keeps None/NONE variants', async () => {
+  const tok = s(await C.run('jwt-encode-none', b('{"header":{"alg":"HS256","typ":"JWT"},"payload":{"a":1}}')));
+  assert.match(tok, /\.$/);
+  const out = JSON.parse(await run('jwt-decode', tok));
+  assert.deepEqual(out.header, { alg: 'none', typ: 'JWT' });
+  assert.deepEqual(out.payload, { a: 1 });
+  assert.equal(out.signature, '');
+  const variant = JSON.parse(await run('jwt-decode', s(await C.run('jwt-encode-none', b('{"header":{"alg":"NONE"},"payload":{}}')))));
+  assert.equal(variant.header.alg, 'NONE');
+});

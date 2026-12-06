@@ -287,6 +287,38 @@
     try { return toBytes(JSON.stringify(JSON.parse(text(b)))); } catch (e) { return fail('Not valid JSON'); }
   };
 
+  /* ---------- JWT encode / sign ---------- */
+  /**
+   * Accepts either the JWT decode output ({"header": {...}, "payload": ...}) or a bare payload object,
+   * so "decode, edit the payload, re-encode" works without reshaping anything.
+   */
+  function jwtParts(b) {
+    let obj;
+    try { obj = JSON.parse(text(b)); }
+    catch (e) { return fail('JWT encode needs JSON: the JWT decode output, or just the payload object'); }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('JWT encode needs a JSON object');
+    const full = obj.header && typeof obj.header === 'object' && !Array.isArray(obj.header) && 'payload' in obj;
+    return full ? { header: { ...obj.header }, payload: obj.payload } : { header: { alg: 'HS256', typ: 'JWT' }, payload: obj };
+  }
+  const b64json = (v) => b64encode(toBytes(JSON.stringify(v)), true);
+  /** Unsigned token. Keeps "None"/"NONE" spellings so alg:none filter bypasses can be tested. */
+  function jwtEncodeNone(b) {
+    const { header, payload } = jwtParts(b);
+    if (String(header.alg).toLowerCase() !== 'none') header.alg = 'none';
+    return toBytes(b64json(header) + '.' + b64json(payload) + '.');
+  }
+  const jwtSign = (bits) => async (b, p) => {
+    const key = (p && p.key) || '';
+    if (!key) fail('Type the secret key in the "Secret key" box above to sign the token');
+    const { header, payload } = jwtParts(b);
+    header.alg = 'HS' + bits;
+    const signingInput = b64json(header) + '.' + b64json(payload);
+    const k = await subtle().importKey('raw', toBytes(key), { name: 'HMAC', hash: 'SHA-' + bits }, false, ['sign']);
+    const sig = new Uint8Array(await subtle().sign('HMAC', k, toBytes(signingInput)));
+    return toBytes(signingInput + '.' + b64encode(sig, true));
+  };
+  const KEY_PARAM = [{ name: 'key', label: 'Secret key', placeholder: 'HMAC secret, e.g. your-256-bit-secret' }];
+
   /* ---------- Compression (browser CompressionStream / Node 18+) ---------- */
   async function pipe(bytes, stream) {
     try {
@@ -381,6 +413,10 @@
     { id: 'qp-encode', group: 'Encode', label: 'Quoted-Printable', fn: qpEncode },
     { id: 'gzip', group: 'Encode', label: 'Gzip compress', fn: zipWith('gzip') },
     { id: 'deflate', group: 'Encode', label: 'Zlib deflate', fn: zipWith('deflate') },
+    { id: 'jwt-sign-hs256', group: 'Encode', label: 'JWT signed HS256 (needs key)', fn: jwtSign(256), params: KEY_PARAM },
+    { id: 'jwt-sign-hs384', group: 'Encode', label: 'JWT signed HS384 (needs key)', fn: jwtSign(384), params: KEY_PARAM },
+    { id: 'jwt-sign-hs512', group: 'Encode', label: 'JWT signed HS512 (needs key)', fn: jwtSign(512), params: KEY_PARAM },
+    { id: 'jwt-encode-none', group: 'Encode', label: 'JWT unsigned (alg: none)', fn: jwtEncodeNone },
     // Hash
     { id: 'md5', group: 'Hash', label: 'MD5', fn: (b) => toBytes(bytesToHex(md5(b))) },
     { id: 'sha1', group: 'Hash', label: 'SHA-1', fn: shaWith('SHA-1') },
@@ -399,10 +435,11 @@
   const BY_ID = new Map(REG.map((c) => [c.id, c]));
   const GROUPS = ['Decode', 'Encode', 'Hash', 'Transform'];
 
-  async function run(id, bytes) {
+  /** Runs one operation. `params` holds the step's settings (e.g. { key }) for ops that declare `params`. */
+  async function run(id, bytes, params) {
     const c = BY_ID.get(id);
     if (!c) fail('Unknown operation: ' + id);
-    const out = await c.fn(bytes);
+    const out = await (c.params ? c.fn(bytes, params || {}) : c.fn(bytes));
     return out instanceof Uint8Array ? out : toBytes(String(out));
   }
 

@@ -16,6 +16,8 @@ No backend, no tracking, no uploads: paste a token, cookie or payload and peel i
 - **Decode / Encode / Hash / Transform** operations:
   URL, Base64, Base64URL, Base32, Hex, Binary, Octal, Decimal, HTML entities, Unicode and `\x` escapes,
   Quoted-Printable, JWT, Gzip / Zlib / raw Deflate, MD5, SHA-1/256/384/512, ROT13/ROT47, JSON beautify/minify, ...
+- **JWT encode / sign**: decode a token, edit its payload, then re-sign it with HS256 / HS384 / HS512 and your key,
+  or build an unsigned `alg: none` token for testing. Keys are never put in share links.
 - **Binary-safe**: work on raw bytes; switch any output to a **hex dump** view.
 - **Hex input mode**, copy buttons, "use as input", light/dark theme.
 - **Share links**: the state is stored in the URL fragment (never sent to a server).
@@ -57,6 +59,12 @@ Add an entry to the `REG` array in `assets/codecs.js`:
 
 ```js
 { id: 'my-op', group: 'Decode', label: 'My format', fn: (bytes) => /* return Uint8Array */ },
+```
+
+If the operation needs a setting (like a key), declare it and a text box appears on the step:
+
+```js
+{ id: 'my-op', group: 'Encode', label: 'My op', params: [{ name: 'key', label: 'Key' }], fn: (bytes, { key }) => /* ... */ },
 ```
 
 Then add a test in `tests/codecs.test.js`. Pull requests are welcome.

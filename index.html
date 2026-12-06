@@ -82,6 +82,7 @@
         <li><strong>Chain operations</strong> like Burp's Decoder: each step takes the previous step's bytes as input.</li>
         <li><strong>Smart decode</strong> is a heuristic: it guesses the encoding at each layer (URL, HTML, Unicode escapes, JWT, hex, Base32/64, gzip) and peels it off.</li>
         <li><strong>Private by design:</strong> there is no backend. Your data never leaves this page. Share links put the input in the URL fragment, so only share them if the data is not sensitive.</li>
+        <li><strong>Edit and re-sign JWTs:</strong> decode a token, change its payload, then add a <em>JWT signed HS256</em> step and enter the key (or use <em>JWT unsigned (alg: none)</em>). Keys stay in this tab and are never put in share links.</li>
         <li>Binary-safe: switch any output to the <em>Hex</em> view to see exact bytes.</li>
       </ul>
     </section>
