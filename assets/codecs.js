@@ -105,7 +105,7 @@
     return o;
   }
   function b64decode(str) {
-    let s = str.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+    let s = str.replace(/^\s*data:[^,]*;base64,/i, '').replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
     if (!/^[A-Za-z0-9+/]*$/.test(s)) fail('Not valid Base64: unexpected characters');
     if (s.length % 4 === 1) fail('Not valid Base64: bad length');
     const out = new Uint8Array(Math.floor((s.length * 3) / 4));
@@ -170,7 +170,8 @@
     return out;
   }
   function tokensToBytes(b, radix, re, label) {
-    const toks = text(b).split(/[\s,]+/).filter(Boolean).map((t) => t.replace(/^\\/, ''));
+    // Separators: whitespace, commas, or backslashes (so C/bash style \101\102 works too).
+    const toks = text(b).split(/[\s,\\]+/).filter(Boolean);
     if (!toks.length) fail('Empty input');
     return Uint8Array.from(toks, (t) => {
       const v = re.test(t) ? parseInt(t, radix) : NaN;
@@ -186,12 +187,26 @@
     ldquo: '“', rdquo: '”', euro: '€', pound: '£', yen: '¥', cent: '¢',
     sect: '§', deg: '°', plusmn: '±', times: '×', divide: '÷', laquo: '«',
     raquo: '»', bull: '•', middot: '·', para: '¶',
+    // Uppercase legacy forms browsers accept
+    AMP: '&', LT: '<', GT: '>', QUOT: '"',
+    // Punctuation entities, common in XSS filter-evasion payloads (javascript&colon;alert&lpar;1&rpar;)
+    colon: ':', sol: '/', bsol: String.fromCharCode(92), lpar: '(', rpar: ')', lsqb: '[', rsqb: ']', lbrack: '[', rbrack: ']',
+    lcub: '{', rcub: '}', lbrace: '{', rbrace: '}', excl: '!', quest: '?', num: '#', dollar: '$', percnt: '%',
+    plus: '+', comma: ',', period: '.', semi: ';', equals: '=', grave: '`', Hat: '^', lowbar: '_', verbar: '|',
+    vert: '|', ast: '*', midast: '*', commat: '@', Tab: String.fromCharCode(9), NewLine: String.fromCharCode(10),
   });
+  // Entities browsers decode even without the trailing ';' (e.g. "&lt" in "&ltscript>"). Longest first.
+  const NO_SEMICOLON = ['quot', 'QUOT', 'amp', 'AMP', 'lt', 'LT', 'gt', 'GT'];
   function htmlDecode(b) {
     return replaceBytes(b, /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));?/g, (m, d, h, n) => {
-      if (n !== undefined) return toBytes(m.endsWith(';') && n in NAMED ? NAMED[n] : m);
+      if (n !== undefined) {
+        if (m.endsWith(';') && n in NAMED) return toBytes(NAMED[n]);
+        const p = NO_SEMICOLON.find((x) => n.startsWith(x));
+        return toBytes(p ? NAMED[p] + m.slice(1 + p.length) : m);
+      }
       const cp = d !== undefined ? parseInt(d, 10) : parseInt(h, 16);
-      return toBytes(cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m);
+      // &#0; is kept as a real NUL byte (null-byte payloads); surrogates and out-of-range stay literal.
+      return toBytes(cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m);
     });
   }
   function htmlEncode(b, all) {
@@ -218,23 +233,24 @@
     }
     return '\\u' + hex4(cp);
   }
+  const BS = String.fromCharCode(92);
   function unicodeEncode(b, all) {
     let o = '';
     for (const ch of text(b)) {
       const cp = ch.codePointAt(0);
-      o += all || cp > 127 ? uEsc(cp) : ch;
+      o += all || cp > 127 ? uEsc(cp) : cp === 92 ? BS + BS : ch; // a literal backslash must be escaped too
     }
     return toBytes(o);
   }
-  const SIMPLE_ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0', '\\': '\\', '"': '"', "'": "'" };
+  const SIMPLE_ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0', '\\': '\\', '"': '"', "'": "'", '/': '/' };
   /** \uXXXX / \u{...} become UTF-8 characters; \xNN becomes the raw byte NN (like C, Python bytes, shellcode). */
   function unicodeDecode(b) {
     return replaceBytes(
       b,
-      /\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([ntrbfv0\\"'])/g,
-      (m, hi, lo, a, u, x, c) => {
+      /\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u\{([0-9a-fA-F]{1,6})\}|\\U([0-9a-fA-F]{8})|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([ntrbfv0\\"'/])/g,
+      (m, hi, lo, a, big, u, x, c) => {
         if (hi !== undefined) return toBytes(String.fromCharCode(parseInt(hi, 16), parseInt(lo, 16)));
-        if (a !== undefined) { const cp = parseInt(a, 16); return toBytes(cp <= 0x10ffff ? String.fromCodePoint(cp) : m); }
+        if (a !== undefined || big !== undefined) { const cp = parseInt(a !== undefined ? a : big, 16); return toBytes(cp <= 0x10ffff ? String.fromCodePoint(cp) : m); }
         if (u !== undefined) return toBytes(String.fromCharCode(parseInt(u, 16)));
         if (x !== undefined) return Uint8Array.of(parseInt(x, 16));
         return toBytes(SIMPLE_ESC[c]);
@@ -270,22 +286,90 @@
     return out.slice(0, o);
   }
 
+  /* ---------- JSON that keeps numbers and key order exactly as written ---------- */
+  // JSON.parse turns 1234567890123456789 into 1234567890123456800 and moves keys like "1" to the
+  // front. For a security tool that silently changes user IDs (and what gets re-signed), so this
+  // small parser keeps numbers as their original text and objects as ordered Maps.
+  class RawNum { constructor(s) { this.s = s; } toString() { return this.s; } }
+  const NUM_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  function parseJson(src) {
+    let i = 0;
+    const bad = () => fail('Not valid JSON');
+    const ws = () => { for (let c = src.charCodeAt(i); c === 32 || c === 9 || c === 10 || c === 13; c = src.charCodeAt(++i)); };
+    const str = () => {
+      const start = i++;
+      while (i < src.length && src[i] !== '"') i += src.charCodeAt(i) === 92 ? 2 : 1; // skip escaped chars
+      if (i >= src.length) bad();
+      i++;
+      try { return JSON.parse(src.slice(start, i)); } catch (e) { return bad(); }
+    };
+    const value = () => {
+      ws();
+      const c = src[i];
+      if (c === '{') {
+        i++; const o = new Map(); ws();
+        if (src[i] === '}') { i++; return o; }
+        for (;;) {
+          ws(); if (src[i] !== '"') bad();
+          const k = str(); ws(); if (src[i++] !== ':') bad();
+          o.set(k, value()); ws();
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === '}') { i++; return o; }
+          bad();
+        }
+      }
+      if (c === '[') {
+        i++; const a = []; ws();
+        if (src[i] === ']') { i++; return a; }
+        for (;;) {
+          a.push(value()); ws();
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === ']') { i++; return a; }
+          bad();
+        }
+      }
+      if (c === '"') return str();
+      for (const [w, v] of [['true', true], ['false', false], ['null', null]]) if (src.startsWith(w, i)) { i += w.length; return v; }
+      NUM_RE.lastIndex = i;
+      const m = NUM_RE.exec(src);
+      if (!m) bad();
+      i += m[0].length;
+      return new RawNum(m[0]);
+    };
+    let v;
+    try { v = value(); }
+    catch (e) { if (e instanceof RangeError) fail('JSON is nested too deeply to process'); throw e; }
+    ws();
+    if (i !== src.length) bad();
+    return v;
+  }
+  /** Same output format as JSON.stringify(v, null, indent), for values from parseJson. */
+  function stringifyJson(v, indent, depth = 0) {
+    if (v instanceof RawNum) return v.s;
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    const pad = indent ? '\n' + ' '.repeat(indent * (depth + 1)) : '';
+    const end = indent ? '\n' + ' '.repeat(indent * depth) : '';
+    const items = Array.isArray(v)
+      ? v.map((x) => pad + stringifyJson(x, indent, depth + 1))
+      : [...v].map(([k, x]) => pad + JSON.stringify(k) + (indent ? ': ' : ':') + stringifyJson(x, indent, depth + 1));
+    const [open, close] = Array.isArray(v) ? ['[', ']'] : ['{', '}'];
+    return items.length ? open + items.join(',') + end + close : open + close;
+  }
+  const isObj = (v) => v instanceof Map;
+
   /* ---------- JWT / JSON ---------- */
   function jwtDecode(b) {
     const parts = text(b).trim().replace(/^Bearer\s+/i, '').split('.');
     if (parts.length < 2 || parts.length > 3) fail('Not a JWT: expected 2 or 3 dot-separated parts');
     const part = (p, name) => {
-      try { return JSON.parse(text(b64decode(p))); }
+      try { return parseJson(text(b64decode(p))); }
       catch (e) { return fail(`JWT ${name} is not valid Base64URL JSON`); }
     };
-    return toBytes(JSON.stringify({ header: part(parts[0], 'header'), payload: part(parts[1], 'payload'), signature: parts[2] || '' }, null, 2));
+    const out = new Map([['header', part(parts[0], 'header')], ['payload', part(parts[1], 'payload')], ['signature', parts[2] || '']]);
+    return toBytes(stringifyJson(out, 2));
   }
-  const jsonBeautify = (b) => {
-    try { return toBytes(JSON.stringify(JSON.parse(text(b)), null, 2)); } catch (e) { return fail('Not valid JSON'); }
-  };
-  const jsonMinify = (b) => {
-    try { return toBytes(JSON.stringify(JSON.parse(text(b)))); } catch (e) { return fail('Not valid JSON'); }
-  };
+  const jsonBeautify = (b) => toBytes(stringifyJson(parseJson(text(b)), 2));
+  const jsonMinify = (b) => toBytes(stringifyJson(parseJson(text(b)), 0));
 
   /* ---------- JWT encode / sign ---------- */
   /**
@@ -294,24 +378,26 @@
    */
   function jwtParts(b) {
     let obj;
-    try { obj = JSON.parse(text(b)); }
+    try { obj = parseJson(text(b)); }
     catch (e) { return fail('JWT encode needs JSON: the JWT decode output, or just the payload object'); }
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('JWT encode needs a JSON object');
-    const full = obj.header && typeof obj.header === 'object' && !Array.isArray(obj.header) && 'payload' in obj;
-    return full ? { header: { ...obj.header }, payload: obj.payload } : { header: { alg: 'HS256', typ: 'JWT' }, payload: obj };
+    if (!isObj(obj)) fail('JWT encode needs a JSON object');
+    const full = isObj(obj.get('header')) && obj.has('payload');
+    return full
+      ? { header: new Map(obj.get('header')), payload: obj.get('payload') }
+      : { header: new Map([['alg', 'HS256'], ['typ', 'JWT']]), payload: obj };
   }
-  const b64json = (v) => b64encode(toBytes(JSON.stringify(v)), true);
+  const b64json = (v) => b64encode(toBytes(stringifyJson(v, 0)), true);
   /** Unsigned token. Keeps "None"/"NONE" spellings so alg:none filter bypasses can be tested. */
   function jwtEncodeNone(b) {
     const { header, payload } = jwtParts(b);
-    if (String(header.alg).toLowerCase() !== 'none') header.alg = 'none';
+    if (String(header.get('alg')).toLowerCase() !== 'none') header.set('alg', 'none');
     return toBytes(b64json(header) + '.' + b64json(payload) + '.');
   }
   const jwtSign = (bits) => async (b, p) => {
     const key = (p && p.key) || '';
     if (!key) fail('Type the secret key in the "Secret key" box above to sign the token');
     const { header, payload } = jwtParts(b);
-    header.alg = 'HS' + bits;
+    header.set('alg', 'HS' + bits);
     const signingInput = b64json(header) + '.' + b64json(payload);
     const k = await subtle().importKey('raw', toBytes(key), { name: 'HMAC', hash: 'SHA-' + bits }, false, ['sign']);
     const sig = new Uint8Array(await subtle().sign('HMAC', k, toBytes(signingInput)));
@@ -472,6 +558,7 @@
     };
     if (bytes[0] === 0x1f && bytes[1] === 0x8b) await attempt('gunzip', false);
     else if (hasMagic(bytes)) await attempt('inflate', false);
+    if (/^data:[^,]*;base64,/i.test(s)) await attempt('base64-decode', false);
     if (/^(Bearer\s+)?[\w-]{5,}\.[\w-]{5,}(\.[\w-]*)?$/.test(s)) await attempt('jwt-decode', false);
     if (/%[0-9a-f]{2}/i.test(s)) await attempt('url-decode', false);
     if (/&(#\d+|#x[0-9a-f]+|[a-z]+);/i.test(s)) await attempt('html-decode', false);

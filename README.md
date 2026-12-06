@@ -22,6 +22,7 @@ No backend, no tracking, no uploads: paste a token, cookie or payload and peel i
 - **Hex input mode**, copy buttons, "use as input", light/dark theme.
 - **Share links**: the state is stored in the URL fragment (never sent to a server).
 - Zero dependencies, no build step. Plain HTML, CSS and JS.
+- **Locked down**: a Content Security Policy stops the page from loading outside code or sending data anywhere.
 
 ## Privacy
 
@@ -49,6 +50,7 @@ npm test           # runs the codec unit tests (Node >= 18)
 index.html          page
 assets/codecs.js    encode / decode / hash engine (works in browser and Node)
 assets/app.js       UI logic
+assets/theme.js     applies the light/dark theme before the page is drawn
 assets/style.css    styles
 tests/              node:test unit tests
 ```

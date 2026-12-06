@@ -220,3 +220,55 @@ test('jwt unsigned: alg none, empty signature, keeps None/NONE variants', async 
   const variant = JSON.parse(await run('jwt-decode', s(await C.run('jwt-encode-none', b('{"header":{"alg":"NONE"},"payload":{}}')))));
   assert.equal(variant.header.alg, 'NONE');
 });
+
+test('unicode encode escapes backslashes, so encode then decode is lossless', async () => {
+  const src = String.raw`path C:\new and \x41 and \u0041`;
+  const encoded = await run('unicode-encode', src);
+  assert.equal(encoded, String.raw`path C:\\new and \\x41 and \\u0041`);
+  assert.equal(await run('unicode-decode', encoded), src);
+});
+
+test('unicode decode: Python \UXXXXXXXX and JSON \/ escapes', async () => {
+  assert.equal(await run('unicode-decode', String.raw`\U00000041\U0001F600`), 'A' + String.fromCodePoint(0x1f600));
+  assert.equal(await run('unicode-decode', String.raw`a\/b`), 'a/b');
+  assert.equal(await run('unicode-decode', String.raw`\U0041`), String.raw`\U0041`); // needs 8 digits
+});
+
+test('html decode: NUL, uppercase, no-semicolon legacy forms and XSS punctuation entities', async () => {
+  assert.deepEqual(Array.from(await C.run('html-decode', b('a&#0;b&#x00;'))), [0x61, 0, 0x62, 0]);
+  assert.equal(await run('html-decode', '&LT;b&GT; &ltscript&gt &AMP;'), '<b> <script> &');
+  assert.equal(await run('html-decode', 'javascript&colon;alert&lpar;1&rpar;'), 'javascript:alert(1)');
+  assert.equal(await run('html-decode', '&unknown; &amp'), '&unknown; &');
+});
+
+test('octal decode accepts C-style backslash escapes', async () => {
+  const bsl = String.fromCharCode(92);
+  assert.equal(await run('octal-decode', bsl + '101' + bsl + '102'), 'AB');
+  assert.equal(await run('octal-decode', '101,102'), 'AB');
+});
+
+test('base64 accepts data: URLs and smart decode detects them', async () => {
+  assert.equal(await run('base64-decode', 'data:text/plain;charset=utf-8;base64,aGVsbG8='), 'hello');
+  const r = await C.autoDecode(b('data:text/plain;base64,aGVsbG8gd29ybGQ='));
+  assert.deepEqual(r.steps, ['base64-decode']);
+  assert.equal(s(r.bytes), 'hello world');
+});
+
+test('JSON and JWT keep big numbers and key order exactly', async () => {
+  assert.equal(await run('json-minify', '{ "b": 1, "1": 12345678901234567890, "a": 1.10, "e": 1E5 }'), '{"b":1,"1":12345678901234567890,"a":1.10,"e":1E5}');
+  assert.equal(await run('json-beautify', '{"id":9007199254740993}'), ['{', '  "id": 9007199254740993', '}'].join(String.fromCharCode(10)));
+  const tok = 'eyJhbGciOiJub25lIn0.' + Buffer.from('{"id":1234567890123456789,"b":1,"1":2}').toString('base64url') + '.';
+  const decoded = await run('jwt-decode', tok);
+  assert.match(decoded, /"id": 1234567890123456789,/);
+  // re-encoding gives back the exact same token
+  assert.equal(s(await C.run('jwt-encode-none', b(decoded))), tok);
+  const signed = s(await C.run('jwt-sign-hs256', b('{"id":1234567890123456789}'), { key: 'k' }));
+  assert.equal(Buffer.from(signed.split('.')[1], 'base64url').toString(), '{"id":1234567890123456789}');
+});
+
+test('JSON errors are clear, including very deep nesting', async () => {
+  for (const bad of ['', '{', '[1,]', '{a:1}', '01', 'NaN', '{"a":1}x']) {
+    await assert.rejects(() => run('json-minify', bad), /Not valid JSON/, JSON.stringify(bad));
+  }
+  await assert.rejects(() => run('json-minify', '['.repeat(50000) + ']'.repeat(50000)), /nested too deeply/);
+});

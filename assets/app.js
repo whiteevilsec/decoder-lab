@@ -102,7 +102,7 @@
   function buildSelect(current, onChange, label) {
     const sel = el('select', { 'aria-label': label });
     for (const g of C.groups) {
-      const og = el('optgroup', { label: g === 'Hash' ? 'Hash' : g + ' as' });
+      const og = el('optgroup', { label: g === 'Decode' || g === 'Encode' ? g + ' as' : g });
       for (const c of C.list.filter((x) => x.group === g)) og.append(el('option', { value: c.id, text: c.label }));
       sel.append(og);
     }
@@ -111,9 +111,22 @@
     return sel;
   }
 
-  async function copyText(t) {
-    try { await navigator.clipboard.writeText(t); setStatus('Copied to clipboard.'); }
-    catch (e) { setStatus('Copy blocked by the browser. Select the text and copy manually.', true); }
+  /** Copies text; returns true on success so callers only report success when it really happened. */
+  async function copyText(t, okMsg = 'Copied to clipboard.') {
+    try { await navigator.clipboard.writeText(t); setStatus(okMsg); return true; }
+    catch (e) { setStatus('Copy blocked by the browser. Select the text and copy manually.', true); return false; }
+  }
+
+  /**
+   * Copies a step's real result, not the text box: the box is cut at MAX_CHARS and cannot hold
+   * a carriage return. Hex view copies the bytes as plain hex (paste it back with "Input as: Hex bytes").
+   */
+  function copyStep(i) {
+    const res = lastResults[i];
+    if (!res || !res.bytes) { setStatus('Nothing to copy: this step has no output.', true); return; }
+    if (state.steps[i].view === 'hex') { copyText(C.util.bytesToHex(res.bytes), `Copied ${res.bytes.length} bytes as hex.`); return; }
+    const { text, utf8 } = C.util.decodeLoose(res.bytes);
+    copyText(text, utf8 ? 'Copied to clipboard.' : 'Copied as text, but this is binary data: use the Hex view to copy the exact bytes.');
   }
 
   function renderSteps() {
@@ -153,7 +166,7 @@
 
       const select = buildSelect(step.id, (v) => { step.id = v; setStatus(''); fillParams(); recompute(); }, `Operation for step ${i + 1}`);
 
-      const copy = el('button', { class: 'btn small', type: 'button', text: 'Copy', onclick: () => copyText(out.value) });
+      const copy = el('button', { class: 'btn small', type: 'button', text: 'Copy', title: 'Copy the full output (Hex view copies plain hex)', onclick: () => copyStep(i) });
       const reuse = el('button', {
         class: 'btn small', type: 'button', text: 'Use as input',
         title: 'Make this output the new input and drop the steps above it',
@@ -177,7 +190,8 @@
     const res = lastResults[i];
     if (!res || !res.bytes) return;
     const { text, utf8 } = C.util.decodeLoose(res.bytes);
-    if (utf8) { modeEl.value = 'text'; inputEl.value = text; }
+    // A text box turns "\r\n" into "\n", so text containing a carriage return goes in as hex to keep every byte.
+    if (utf8 && !text.includes(String.fromCharCode(13))) { modeEl.value = 'text'; inputEl.value = text; }
     else { modeEl.value = 'hex'; inputEl.value = C.util.bytesToHex(res.bytes); }
     state.steps.splice(0, i + 1);
     renderSteps();
@@ -233,8 +247,9 @@
     const url = location.href.split('#')[0] + '#s=' + frag;
     // Step settings such as signing keys are deliberately left out of share links.
     const hadKeys = state.steps.some((s) => Object.values(s.params).some(Boolean));
-    copyText(url).then(() => setStatus('Share link copied. It contains your input; do not share secrets.'
-      + (hadKeys ? ' Keys are not included in the link.' : '')));
+    copyText(url, 'Share link copied. It contains your input; do not share secrets.'
+      + (hadKeys ? ' Keys are not included in the link.' : '')
+      + (url.length > 8000 ? ` The link is long (${url.length} characters) and some apps may cut it off.` : ''));
   }
   function loadFromHash() {
     const m = /^#s=([\w-]+)$/.exec(location.hash);
@@ -252,10 +267,7 @@
   /* ---------- theme ---------- */
   function applyTheme(t) { document.documentElement.setAttribute('data-theme', t); }
   (function initTheme() {
-    let t = null;
-    try { t = localStorage.getItem('decoder-lab-theme'); } catch (e) { /* storage unavailable */ }
-    if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-    applyTheme(t);
+    // The saved theme is applied by assets/theme.js in <head>, before the page is drawn (no flash).
     $('#theme').addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       applyTheme(next);
@@ -277,7 +289,13 @@
   $('#add-step').addEventListener('click', addStep);
   $('#smart').addEventListener('click', smartDecode);
   $('#share').addEventListener('click', shareLink);
+  // Ctrl+Enter (Cmd+Enter on Mac) in the input runs Smart decode.
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); smartDecode(); }
+  });
   $('#clear').addEventListener('click', () => {
+    // Drop a loaded share link from the address bar, otherwise a refresh brings the old data back.
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     inputEl.value = ''; modeEl.value = 'text'; state.steps = []; setStatus('');
     renderSteps(); recompute(); inputEl.focus();
   });

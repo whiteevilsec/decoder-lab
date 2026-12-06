@@ -24,7 +24,8 @@ h1 { margin: 0; font-size: 18px; line-height: 1.2; }
 .tag { margin: 0; color: var(--muted); font-size: 13px; }
 .top-actions { display: flex; gap: 8px; }
 
-main { padding-top: 20px; padding-bottom: 8px; }
+/* main.wrap, not main: the .wrap rule (padding: 0 16px) would otherwise win and remove this gap. */
+main.wrap { padding-top: 20px; padding-bottom: 8px; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .card-head h2 { margin: 0; font-size: 15px; }
