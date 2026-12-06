@@ -229,7 +229,15 @@
   })();
 
   /* ---------- wiring ---------- */
-  inputEl.addEventListener('input', () => { setStatus(''); recompute(); });
+  // Small inputs update instantly; big pastes wait until typing pauses so the page stays responsive.
+  const DEBOUNCE_FROM = 20000;
+  let inputTimer = 0;
+  inputEl.addEventListener('input', () => {
+    setStatus('');
+    clearTimeout(inputTimer);
+    if (inputEl.value.length < DEBOUNCE_FROM) recompute();
+    else inputTimer = setTimeout(recompute, 200);
+  });
   modeEl.addEventListener('change', () => { setStatus(''); recompute(); });
   $('#add-step').addEventListener('click', addStep);
   $('#smart').addEventListener('click', smartDecode);
@@ -246,6 +254,14 @@
     state.steps = [];
     renderSteps();
     smartDecode();
+  });
+
+  // Opening another share link in an already-open tab only changes the hash: reload the state then.
+  window.addEventListener('hashchange', () => {
+    if (!loadFromHash()) return;
+    setStatus('Loaded from share link.');
+    renderSteps();
+    recompute();
   });
 
   if (loadFromHash()) renderSteps();

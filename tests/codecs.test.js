@@ -151,3 +151,34 @@ test('every registered op has a unique id and runs on sample text without crashi
     try { await C.run(id, b('Hello 123')); } catch (e) { assert.ok(e instanceof Error); }
   }
 });
+
+test('backslash-x escapes decode to raw bytes', async () => {
+  assert.equal(await run('unicode-decode', String.raw`\xc3\xa9`), 'é');
+  assert.deepEqual(Array.from(await C.run('unicode-decode', b(String.raw`\xff\x00A`))), [0xff, 0x00, 0x41]);
+  assert.equal(await run('unicode-decode', String.raw`a\u00e9\xc3\xa9\ud83d\ude00`), 'aéé' + String.fromCodePoint(0x1f600));
+});
+
+test('decoders are binary-safe: bytes that are not escapes pass through unchanged', async () => {
+  const bin = Uint8Array.from([0xff, 0x00, 0x80, 0xfe]);
+  for (const id of ['url-decode', 'url-decode-form', 'html-decode', 'unicode-decode', 'qp-decode', 'rot13', 'rot47']) {
+    assert.deepEqual(Array.from(await C.run(id, bin)), Array.from(bin), id);
+  }
+  assert.deepEqual(Array.from(await C.run('url-decode', Uint8Array.from([0xff, 0x25, 0x34, 0x31]))), [0xff, 0x41]);
+  assert.deepEqual(Array.from(await C.run('html-decode', Uint8Array.from([0xff, ...b('&lt;')]))), [0xff, 0x3c]);
+  assert.deepEqual(Array.from(await C.run('qp-decode', Uint8Array.from([0xff, ...b('=41')]))), [0xff, 0x41]);
+  assert.deepEqual(Array.from(await C.run('reverse', Uint8Array.from([0xff, 0x41]))), [0x41, 0xff]);
+  assert.deepEqual(Array.from(await C.run('uppercase', Uint8Array.from([0xff, 0x61]))), [0xff, 0x41]);
+  assert.equal(await run('rot13', 'é Hello'), 'é Uryyb');
+});
+
+test('every example in the page dropdown is decoded by smart decode', async () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8');
+  const select = /<select id="examples">([\s\S]*?)<\/select>/.exec(html)[1];
+  const unescape = (v) => v.replace(/&#(\d+);/g, (m, d) => String.fromCharCode(+d)).replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const values = [...select.matchAll(/<option value="([^"]+)">([^<]+)</g)].map((m) => [unescape(m[1]), m[2]]);
+  assert.ok(values.length >= 5);
+  for (const [value, label] of values) {
+    const r = await C.autoDecode(b(value));
+    assert.ok(r.steps.length > 0, `example "${label}" is not decoded`);
+  }
+});

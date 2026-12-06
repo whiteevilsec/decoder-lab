@@ -27,6 +27,37 @@
   const bytesToHex = (b) => Array.from(b, hex2).join('');
   const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const fail = (msg) => { throw new Error(msg); };
+  const isHexByte = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+  const hexPair = (a, c) => parseInt(String.fromCharCode(a, c), 16);
+  function concat(parts) {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  }
+  /**
+   * Binary-safe find/replace: the regex runs over the bytes (one char per byte), each match is
+   * replaced by the bytes `cb` returns, and every other byte is passed through untouched.
+   * Patterns must only match ASCII so that multi-byte UTF-8 sequences are never split.
+   */
+  function replaceBytes(b, re, cb) {
+    const s = latin1(b);
+    const parts = [];
+    let last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(s))) {
+      parts.push(b.subarray(last, m.index), cb(...m));
+      last = m.index + m[0].length;
+    }
+    parts.push(b.subarray(last));
+    return concat(parts);
+  }
+  /** Use a Unicode-aware text function on valid UTF-8, otherwise a byte-level fallback. */
+  const textOrBytes = (textFn, byteFn) => (b) => {
+    const { text: t, utf8 } = decodeLoose(b);
+    return utf8 ? toBytes(textFn(t)) : byteFn(b);
+  };
+  const mapBytes = (f) => (b) => Uint8Array.from(b, f);
 
   /* ---------- URL ---------- */
   const UNRESERVED = /[A-Za-z0-9\-_.~]/;
@@ -39,22 +70,18 @@
     return toBytes(o);
   }
   function urlDecode(b, plusIsSpace) {
-    const s = text(b);
-    const out = [];
-    for (let i = 0; i < s.length; i++) {
-      const ch = s[i];
-      if (ch === '%' && /^[0-9a-fA-F]{2}$/.test(s.substr(i + 1, 2))) {
-        out.push(parseInt(s.substr(i + 1, 2), 16));
+    const out = new Uint8Array(b.length);
+    let o = 0;
+    for (let i = 0; i < b.length; i++) {
+      const x = b[i];
+      if (x === 37 && i + 2 < b.length && isHexByte(b[i + 1]) && isHexByte(b[i + 2])) {
+        out[o++] = hexPair(b[i + 1], b[i + 2]);
         i += 2;
-      } else if (ch === '+' && plusIsSpace) {
-        out.push(32);
       } else {
-        const cp = s.codePointAt(i);
-        if (cp > 0xffff) i++;
-        out.push(...enc.encode(String.fromCodePoint(cp)));
+        out[o++] = plusIsSpace && x === 43 ? 32 : x;
       }
     }
-    return Uint8Array.from(out);
+    return out.slice(0, o);
   }
 
   /* ---------- Base64 / Base64URL / Base32 ---------- */
@@ -161,12 +188,11 @@
     raquo: '»', bull: '•', middot: '·', para: '¶',
   });
   function htmlDecode(b) {
-    const s = text(b).replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));?/g, (m, d, h, n) => {
-      if (n !== undefined) return m.endsWith(';') && n in NAMED ? NAMED[n] : m;
+    return replaceBytes(b, /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));?/g, (m, d, h, n) => {
+      if (n !== undefined) return toBytes(m.endsWith(';') && n in NAMED ? NAMED[n] : m);
       const cp = d !== undefined ? parseInt(d, 10) : parseInt(h, 16);
-      return cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m;
+      return toBytes(cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m);
     });
-    return toBytes(s);
   }
   function htmlEncode(b, all) {
     let o = '';
@@ -201,25 +227,25 @@
     return toBytes(o);
   }
   const SIMPLE_ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0', '\\': '\\', '"': '"', "'": "'" };
+  /** \uXXXX / \u{...} become UTF-8 characters; \xNN becomes the raw byte NN (like C, Python bytes, shellcode). */
   function unicodeDecode(b) {
-    const s = text(b).replace(
-      /\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([ntrbfv0\\"'])/g,
-      (m, a, u, x, c) => {
-        if (a !== undefined) { const cp = parseInt(a, 16); return cp <= 0x10ffff ? String.fromCodePoint(cp) : m; }
-        if (u !== undefined) return String.fromCharCode(parseInt(u, 16));
-        if (x !== undefined) return String.fromCharCode(parseInt(x, 16));
-        return SIMPLE_ESC[c];
+    return replaceBytes(
+      b,
+      /\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([ntrbfv0\\"'])/g,
+      (m, hi, lo, a, u, x, c) => {
+        if (hi !== undefined) return toBytes(String.fromCharCode(parseInt(hi, 16), parseInt(lo, 16)));
+        if (a !== undefined) { const cp = parseInt(a, 16); return toBytes(cp <= 0x10ffff ? String.fromCodePoint(cp) : m); }
+        if (u !== undefined) return toBytes(String.fromCharCode(parseInt(u, 16)));
+        if (x !== undefined) return Uint8Array.of(parseInt(x, 16));
+        return toBytes(SIMPLE_ESC[c]);
       }
     );
-    return toBytes(s);
   }
 
   /* ---------- Ciphers / text transforms ---------- */
-  const rot13 = (b) => toBytes(text(b).replace(/[a-zA-Z]/g, (c) => {
-    const base = c <= 'Z' ? 65 : 97;
-    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
-  }));
-  const rot47 = (b) => toBytes(text(b).replace(/[!-~]/g, (c) => String.fromCharCode(33 + ((c.charCodeAt(0) - 33 + 47) % 94))));
+  // ROT13/ROT47 only touch ASCII bytes, so they work directly on bytes (UTF-8 and binary pass through).
+  const rot13 = mapBytes((x) => (x >= 65 && x <= 90 ? ((x - 52) % 26) + 65 : x >= 97 && x <= 122 ? ((x - 84) % 26) + 97 : x));
+  const rot47 = mapBytes((x) => (x >= 33 && x <= 126 ? 33 + ((x + 14) % 94) : x));
 
   function qpEncode(b) {
     let o = '';
@@ -230,13 +256,18 @@
     return toBytes(o);
   }
   function qpDecode(b) {
-    const s = text(b).replace(/=\r?\n/g, '');
-    const out = [];
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === '=' && /^[0-9a-fA-F]{2}$/.test(s.substr(i + 1, 2))) { out.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; }
-      else out.push(...enc.encode(s[i]));
+    const out = new Uint8Array(b.length);
+    let o = 0;
+    for (let i = 0; i < b.length; i++) {
+      const x = b[i];
+      if (x === 61) { // '='
+        if (b[i + 1] === 10) { i += 1; continue; }                   // soft line break =\n
+        if (b[i + 1] === 13 && b[i + 2] === 10) { i += 2; continue; } // soft line break =\r\n
+        if (i + 2 < b.length && isHexByte(b[i + 1]) && isHexByte(b[i + 2])) { out[o++] = hexPair(b[i + 1], b[i + 2]); i += 2; continue; }
+      }
+      out[o++] = x;
     }
-    return Uint8Array.from(out);
+    return out.slice(0, o);
   }
 
   /* ---------- JWT / JSON ---------- */
@@ -359,9 +390,9 @@
     // Transform
     { id: 'rot13', group: 'Transform', label: 'ROT13', fn: rot13 },
     { id: 'rot47', group: 'Transform', label: 'ROT47', fn: rot47 },
-    { id: 'reverse', group: 'Transform', label: 'Reverse text', fn: (b) => toBytes(Array.from(text(b)).reverse().join('')) },
-    { id: 'lowercase', group: 'Transform', label: 'lowercase', fn: (b) => toBytes(text(b).toLowerCase()) },
-    { id: 'uppercase', group: 'Transform', label: 'UPPERCASE', fn: (b) => toBytes(text(b).toUpperCase()) },
+    { id: 'reverse', group: 'Transform', label: 'Reverse text', fn: textOrBytes((t) => Array.from(t).reverse().join(''), (b) => b.slice().reverse()) },
+    { id: 'lowercase', group: 'Transform', label: 'lowercase', fn: textOrBytes((t) => t.toLowerCase(), mapBytes((x) => (x >= 65 && x <= 90 ? x + 32 : x))) },
+    { id: 'uppercase', group: 'Transform', label: 'UPPERCASE', fn: textOrBytes((t) => t.toUpperCase(), mapBytes((x) => (x >= 97 && x <= 122 ? x - 32 : x))) },
     { id: 'json-beautify', group: 'Transform', label: 'JSON beautify', fn: jsonBeautify },
     { id: 'json-minify', group: 'Transform', label: 'JSON minify', fn: jsonMinify },
   ];
