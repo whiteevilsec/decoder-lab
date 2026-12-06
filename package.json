@@ -1,0 +1,9 @@
+{
+  "name": "decoder-lab",
+  "version": "1.0.0",
+  "description": "Burp-style encoder/decoder/hash tool that runs 100% client-side. Host free on GitHub Pages.",
+  "scripts": { "test": "node --test \"tests/*.test.js\"", "start": "python3 -m http.server 8080" },
+  "engines": { "node": ">=18" },
+  "license": "MIT",
+  "keywords": ["burp-suite", "decoder", "encoder", "base64", "security", "pentest", "ctf", "appsec"]
+}

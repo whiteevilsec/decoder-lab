@@ -1,0 +1,253 @@
+/*! Decoder Lab - UI. MIT License. */
+(() => {
+  'use strict';
+  const C = window.Codecs;
+  const $ = (s) => document.querySelector(s);
+  const el = (tag, props = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v);
+    }
+    n.append(...kids);
+    return n;
+  };
+
+  const inputEl = $('#input');
+  const modeEl = $('#input-mode');
+  const stepsEl = $('#steps');
+  const statusEl = $('#status');
+  const inputMeta = $('#input-meta');
+
+  const state = { steps: [] }; // each: { id, view: 'text' | 'hex' }
+  let refs = [];               // DOM refs per step
+  let lastResults = [];        // { bytes } | { error } | { skipped }
+  let runId = 0;
+
+  function setStatus(msg, isErr) {
+    statusEl.textContent = msg || '';
+    statusEl.classList.toggle('err', !!isErr);
+  }
+
+  /* ---------- input ---------- */
+  async function parseInput() {
+    const v = inputEl.value;
+    if (modeEl.value === 'hex') {
+      if (!v.trim()) return new Uint8Array(0);
+      return C.run('hex-decode', C.util.toBytes(v));
+    }
+    return C.util.toBytes(v);
+  }
+
+  /* ---------- display helpers ---------- */
+  function hexdump(b) {
+    const max = Math.min(b.length, 65536);
+    const lines = [];
+    for (let o = 0; o < max; o += 16) {
+      const row = b.subarray(o, Math.min(o + 16, max));
+      const hex = Array.from(row, (x) => x.toString(16).padStart(2, '0')).join(' ').padEnd(47, ' ');
+      const asc = Array.from(row, (x) => (x >= 32 && x < 127 ? String.fromCharCode(x) : '.')).join('');
+      lines.push(o.toString(16).padStart(8, '0') + '  ' + hex + '  ' + asc);
+    }
+    if (b.length > max) lines.push(`... ${b.length - max} more bytes not shown`);
+    return lines.join('\n');
+  }
+  const MAX_CHARS = 500000;
+  function render(bytes, view) {
+    if (view === 'hex') return { shown: hexdump(bytes), note: `${bytes.length} bytes` };
+    const { text, utf8 } = C.util.decodeLoose(bytes);
+    const cut = text.length > MAX_CHARS;
+    return {
+      shown: cut ? text.slice(0, MAX_CHARS) : text,
+      note: `${bytes.length} bytes` + (utf8 ? ' - UTF-8 text' : ' - binary data (shown as Latin-1; use Hex view)') + (cut ? ` - display truncated to ${MAX_CHARS} chars` : ''),
+    };
+  }
+
+  /* ---------- compute + paint ---------- */
+  async function recompute() {
+    const token = ++runId;
+    let cur = null;
+    let inputErr = null;
+    try { cur = await parseInput(); } catch (e) { inputErr = e.message || String(e); }
+    if (token !== runId) return;
+    inputMeta.classList.toggle('err', !!inputErr);
+    inputMeta.textContent = inputErr ? inputErr : `${inputEl.value.length} chars - ${cur.length} bytes`;
+
+    const results = [];
+    for (const step of state.steps) {
+      if (cur === null) { results.push({ skipped: true }); continue; }
+      try { cur = await C.run(step.id, cur); results.push({ bytes: cur }); }
+      catch (e) { results.push({ error: e.message || String(e) }); cur = null; }
+      if (token !== runId) return;
+    }
+    lastResults = results;
+    paint();
+  }
+
+  function paint() {
+    refs.forEach((r, i) => {
+      const res = lastResults[i];
+      r.card.classList.toggle('has-error', !!(res && res.error));
+      if (!res || res.skipped) { r.out.value = ''; r.meta.textContent = 'Waiting for a valid previous step.'; return; }
+      if (res.error) { r.out.value = ''; r.meta.textContent = res.error; return; }
+      const { shown, note } = render(res.bytes, state.steps[i].view);
+      r.out.value = shown;
+      r.meta.textContent = note;
+    });
+  }
+
+  /* ---------- steps UI ---------- */
+  function buildSelect(current, onChange, label) {
+    const sel = el('select', { 'aria-label': label });
+    for (const g of C.groups) {
+      const og = el('optgroup', { label: g === 'Hash' ? 'Hash' : g + ' as' });
+      for (const c of C.list.filter((x) => x.group === g)) og.append(el('option', { value: c.id, text: c.label }));
+      sel.append(og);
+    }
+    sel.value = current;
+    sel.addEventListener('change', () => onChange(sel.value));
+    return sel;
+  }
+
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); setStatus('Copied to clipboard.'); }
+    catch (e) { setStatus('Copy blocked by the browser. Select the text and copy manually.', true); }
+  }
+
+  function renderSteps() {
+    stepsEl.replaceChildren();
+    refs = state.steps.map((step, i) => {
+      const out = el('textarea', { readonly: '', spellcheck: 'false', 'aria-label': `Output of step ${i + 1}` });
+      const meta = el('div', { class: 'meta' });
+      const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Output view' });
+      const bText = el('button', { type: 'button', text: 'Text' });
+      const bHex = el('button', { type: 'button', text: 'Hex' });
+      const syncSeg = () => {
+        bText.setAttribute('aria-pressed', String(step.view === 'text'));
+        bHex.setAttribute('aria-pressed', String(step.view === 'hex'));
+      };
+      bText.onclick = () => { step.view = 'text'; syncSeg(); paint(); };
+      bHex.onclick = () => { step.view = 'hex'; syncSeg(); paint(); };
+      seg.append(bText, bHex);
+      syncSeg();
+
+      const select = buildSelect(step.id, (v) => { step.id = v; setStatus(''); recompute(); }, `Operation for step ${i + 1}`);
+
+      const copy = el('button', { class: 'btn small', type: 'button', text: 'Copy', onclick: () => copyText(out.value) });
+      const reuse = el('button', {
+        class: 'btn small', type: 'button', text: 'Use as input',
+        title: 'Make this output the new input and drop the steps above it',
+        onclick: () => useAsInput(i),
+      });
+      const remove = el('button', {
+        class: 'btn small', type: 'button', text: 'Remove', 'aria-label': `Remove step ${i + 1}`,
+        onclick: () => { state.steps.splice(i, 1); renderSteps(); recompute(); },
+      });
+
+      const head = el('div', { class: 'card-head' },
+        el('div', { class: 'lead' }, el('span', { class: 'badge', text: String(i + 1) }), select),
+        el('div', { class: 'controls' }, seg, copy, reuse, remove));
+      const card = el('section', { class: 'card step' }, head, out, meta);
+      stepsEl.append(card);
+      return { card, out, meta };
+    });
+  }
+
+  function useAsInput(i) {
+    const res = lastResults[i];
+    if (!res || !res.bytes) return;
+    const { text, utf8 } = C.util.decodeLoose(res.bytes);
+    if (utf8) { modeEl.value = 'text'; inputEl.value = text; }
+    else { modeEl.value = 'hex'; inputEl.value = C.util.bytesToHex(res.bytes); }
+    state.steps.splice(0, i + 1);
+    renderSteps();
+    recompute();
+  }
+
+  async function endBytes() {
+    for (let i = lastResults.length - 1; i >= 0; i--) if (lastResults[i].bytes) return lastResults[i].bytes;
+    try { return await parseInput(); } catch (e) { return null; }
+  }
+
+  async function addStep() {
+    let id = 'base64-decode';
+    const end = await endBytes();
+    if (end) {
+      const s = await C.suggest(end);
+      if (s.length) id = s[0].id;
+    }
+    state.steps.push({ id, view: 'text' });
+    renderSteps();
+    recompute();
+  }
+
+  async function smartDecode() {
+    let start;
+    try { start = await parseInput(); } catch (e) { setStatus(e.message, true); return; }
+    const { steps } = await C.autoDecode(start);
+    if (!steps.length) { setStatus('Nothing recognisable to decode. Add a step manually.', true); return; }
+    state.steps = steps.map((id) => ({ id, view: 'text' }));
+    renderSteps();
+    await recompute();
+    setStatus(`Applied ${steps.length} step${steps.length > 1 ? 's' : ''}: ` + steps.map((id) => C.get(id).label).join(' > '));
+  }
+
+  /* ---------- share link ---------- */
+  function shareLink() {
+    const payload = JSON.stringify({ m: modeEl.value, i: inputEl.value, s: state.steps.map((s) => s.id) });
+    const frag = C.util.b64encode(C.util.toBytes(payload), true);
+    const url = location.href.split('#')[0] + '#s=' + frag;
+    copyText(url).then(() => setStatus('Share link copied. It contains your input; do not share secrets.'));
+  }
+  function loadFromHash() {
+    const m = /^#s=([\w-]+)$/.exec(location.hash);
+    if (!m) return false;
+    try {
+      const d = JSON.parse(C.util.text(C.util.b64decode(m[1])));
+      if (typeof d.i !== 'string' || !Array.isArray(d.s)) return false;
+      modeEl.value = d.m === 'hex' ? 'hex' : 'text';
+      inputEl.value = d.i;
+      state.steps = d.s.filter((id) => C.get(id)).map((id) => ({ id, view: 'text' }));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /* ---------- theme ---------- */
+  function applyTheme(t) { document.documentElement.setAttribute('data-theme', t); }
+  (function initTheme() {
+    let t = null;
+    try { t = localStorage.getItem('decoder-lab-theme'); } catch (e) { /* storage unavailable */ }
+    if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    applyTheme(t);
+    $('#theme').addEventListener('click', () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      try { localStorage.setItem('decoder-lab-theme', next); } catch (e) { /* ignore */ }
+    });
+  })();
+
+  /* ---------- wiring ---------- */
+  inputEl.addEventListener('input', () => { setStatus(''); recompute(); });
+  modeEl.addEventListener('change', () => { setStatus(''); recompute(); });
+  $('#add-step').addEventListener('click', addStep);
+  $('#smart').addEventListener('click', smartDecode);
+  $('#share').addEventListener('click', shareLink);
+  $('#clear').addEventListener('click', () => {
+    inputEl.value = ''; modeEl.value = 'text'; state.steps = []; setStatus('');
+    renderSteps(); recompute(); inputEl.focus();
+  });
+  $('#examples').addEventListener('change', (e) => {
+    if (!e.target.value) return;
+    modeEl.value = 'text';
+    inputEl.value = e.target.value;
+    e.target.value = '';
+    state.steps = [];
+    renderSteps();
+    smartDecode();
+  });
+
+  if (loadFromHash()) renderSteps();
+  recompute();
+})();

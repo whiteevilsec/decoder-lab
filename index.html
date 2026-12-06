@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decoder Lab - Burp-style encoder, decoder and hash tool (100% client-side)</title>
+  <meta name="description" content="Free online decoder and encoder inspired by Burp Suite Decoder. Chain URL, Base64, Hex, HTML, Unicode, JWT, gzip and hash operations. Runs entirely in your browser; nothing is uploaded.">
+  <meta property="og:title" content="Decoder Lab - Burp-style encoder / decoder">
+  <meta property="og:description" content="Chain URL, Base64, Hex, HTML, Unicode, JWT, gzip and hashes. Runs 100% in your browser.">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Cpath d='M18 22l-8 10 8 10M46 22l8 10-8 10M36 16l-8 32' fill='none' stroke='%2358a6ff' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">&lt;/&gt;</span>
+        <div>
+          <h1>Decoder Lab</h1>
+          <p class="tag">Burp-style encoder / decoder. Runs 100% in your browser.</p>
+        </div>
+      </div>
+      <nav class="top-actions">
+        <a class="btn ghost" href="https://github.com/[your-github-username]/decoder-lab" target="_blank" rel="noopener">GitHub</a>
+        <button class="btn ghost" id="theme" type="button" aria-label="Toggle light/dark theme">Theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <noscript><p class="error-box">This tool needs JavaScript. Everything runs locally in your browser; nothing is sent to a server.</p></noscript>
+
+    <section class="card" aria-labelledby="in-h">
+      <div class="card-head">
+        <h2 id="in-h">Input</h2>
+        <div class="controls">
+          <label class="inline">Input as
+            <select id="input-mode">
+              <option value="text">Text</option>
+              <option value="hex">Hex bytes</option>
+            </select>
+          </label>
+          <label class="inline">
+            <span class="sr-only">Load example</span>
+            <select id="examples">
+              <option value="">Load an example...</option>
+              <option value="%253Cscript%253Ealert(1)%253C%252Fscript%253E">Double URL-encoded XSS</option>
+              <option value="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c">JWT token</option>
+              <option value="<img src=x onerror=alert(1)>">Unicode-escaped payload</option>
+              <option value="5957527461573436553356774d334a544d324e795a585168">Hex of Base64</option>
+              <option value="H4sIAAAAAAAAA6tWKi1OLVKyUkpMyc3MU9JRKsrPSVWyUiouLUgtAkvpKKWkJpWmK1mVFJWm1gIAMi0VVTAAAAA=">Base64 + gzip</option>
+            </select>
+          </label>
+          <button class="btn" id="clear" type="button">Clear</button>
+        </div>
+      </div>
+      <textarea id="input" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste anything here: a cookie, token, payload, parameter value..." aria-label="Input"></textarea>
+      <div class="meta" id="input-meta"></div>
+    </section>
+
+    <div id="steps"></div>
+
+    <div class="actions">
+      <button class="btn primary" id="smart" type="button" title="Detects the encoding and keeps decoding until nothing recognisable is left">Smart decode</button>
+      <button class="btn" id="add-step" type="button">+ Add step</button>
+      <button class="btn" id="share" type="button" title="Copies a link that contains your input. Do not share secrets.">Copy share link</button>
+    </div>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section class="card about">
+      <h2>How it works</h2>
+      <ul>
+        <li><strong>Chain operations</strong> like Burp's Decoder: each step takes the previous step's bytes as input.</li>
+        <li><strong>Smart decode</strong> is a heuristic: it guesses the encoding at each layer (URL, HTML, Unicode escapes, JWT, hex, Base32/64, gzip) and peels it off.</li>
+        <li><strong>Private by design:</strong> there is no backend. Your data never leaves this page. Share links put the input in the URL fragment, so only share them if the data is not sensitive.</li>
+        <li>Binary-safe: switch any output to the <em>Hex</em> view to see exact bytes.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <span>Built by [Your Name]. MIT licensed. Source on <a href="https://github.com/[your-github-username]/decoder-lab" target="_blank" rel="noopener">GitHub</a>.</span>
+  </footer>
+
+  <script src="assets/codecs.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,153 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const C = require('../assets/codecs.js');
+
+const b = (s) => new TextEncoder().encode(s);
+const s = (u) => new TextDecoder().decode(u);
+const run = async (id, input) => s(await C.run(id, typeof input === 'string' ? b(input) : input));
+
+test('base64 known vectors and round trip', async () => {
+  assert.equal(await run('base64-encode', 'foobar'), 'Zm9vYmFy');
+  assert.equal(await run('base64-encode', 'fo'), 'Zm8=');
+  assert.equal(await run('base64-encode', 'f'), 'Zg==');
+  assert.equal(await run('base64-decode', 'Zm9vYmE='), 'fooba');
+  assert.equal(await run('base64-decode', 'Zm9v\nYmFy'), 'foobar');
+  const rnd = crypto.randomBytes(1000);
+  const back = await C.run('base64-decode', await C.run('base64-encode', rnd));
+  assert.deepEqual(Buffer.from(back), rnd);
+  assert.equal(Buffer.from(await C.run('base64-encode', rnd)).toString(), rnd.toString('base64'));
+});
+
+test('base64url has no padding and uses -_', async () => {
+  const bytes = Uint8Array.from([0xfb, 0xff, 0xfe]);
+  assert.equal(s(await C.run('base64url-encode', bytes)), '-__-');
+  assert.deepEqual(Buffer.from(await C.run('base64-decode', b('-__-'))), Buffer.from(bytes));
+  assert.equal(await run('base64url-encode', 'f'), 'Zg');
+});
+
+test('invalid base64 throws', async () => {
+  await assert.rejects(() => run('base64-decode', 'not base64!'));
+  await assert.rejects(() => run('base64-decode', 'A'));
+});
+
+test('base32', async () => {
+  assert.equal(await run('base32-encode', 'foobar'), 'MZXW6YTBOI======');
+  assert.equal(await run('base32-decode', 'MZXW6YTBOI======'), 'foobar');
+});
+
+test('url encode/decode', async () => {
+  assert.equal(await run('url-encode', 'a b&c=d/é'), 'a%20b%26c%3Dd%2F%C3%A9');
+  assert.equal(await run('url-encode-all', 'ab'), '%61%62');
+  assert.equal(await run('url-decode', 'a%20b%26c%3Dd%2F%C3%A9'), 'a b&c=d/é');
+  assert.equal(await run('url-decode', 'a+b%2'), 'a+b%2');
+  assert.equal(await run('url-decode-form', 'a+b'), 'a b');
+});
+
+test('hex', async () => {
+  assert.equal(await run('hex-encode', 'Hello'), '48656c6c6f');
+  assert.equal(await run('hex-encode-spaced', 'Hi'), '48 69');
+  assert.equal(await run('hex-encode-x', 'Hi'), '\\x48\\x69');
+  assert.equal(await run('hex-decode', '48 65 6c 6c 6f'), 'Hello');
+  assert.equal(await run('hex-decode', '\\x41\\x42'), 'AB');
+  assert.equal(await run('hex-decode', '0x41,0x42'), 'AB');
+  await assert.rejects(() => run('hex-decode', 'abc'));
+  await assert.rejects(() => run('hex-decode', 'zz'));
+});
+
+test('binary / octal / decimal', async () => {
+  assert.equal(await run('binary-encode', 'A'), '01000001');
+  assert.equal(await run('binary-decode', '01000001 01000010'), 'AB');
+  assert.equal(await run('octal-encode', 'A'), '101');
+  assert.equal(await run('octal-decode', '101 102'), 'AB');
+  assert.equal(await run('decimal-encode', 'AB'), '65 66');
+  assert.equal(await run('decimal-decode', '65 66'), 'AB');
+  await assert.rejects(() => run('decimal-decode', '300'));
+});
+
+test('html entities', async () => {
+  assert.equal(await run('html-encode', '<a href="x">&\'</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;');
+  assert.equal(await run('html-decode', '&lt;b&gt; &amp; &#65;&#x42; &copy;'), '<b> & AB ©');
+  assert.equal(await run('html-decode', '&constructor; &toString;'), '&constructor; &toString;');
+  assert.equal(await run('html-encode-all', 'A'), '&#x41;');
+});
+
+test('unicode escapes', async () => {
+  assert.equal(await run('unicode-encode', 'é😀'), '\\u00e9\\ud83d\\ude00');
+  assert.equal(await run('unicode-decode', '\\u00e9\\ud83d\\ude00'), 'é😀');
+  assert.equal(await run('unicode-decode', '\\u{1F600}\\x41\\n'), '😀A\n');
+  assert.equal(await run('unicode-encode-all', 'A'), '\\u0041');
+});
+
+test('rot13 / rot47 / transforms', async () => {
+  assert.equal(await run('rot13', 'Hello, World!'), 'Uryyb, Jbeyq!');
+  assert.equal(await run('rot47', await run('rot47', 'Hello, World!')), 'Hello, World!');
+  assert.equal(await run('reverse', 'abc'), 'cba');
+  assert.equal(await run('json-minify', '{ "a": [1, 2] }'), '{"a":[1,2]}');
+  assert.match(await run('json-beautify', '{"a":1}'), /\n  "a": 1\n/);
+});
+
+test('quoted-printable', async () => {
+  assert.equal(await run('qp-encode', 'a=b é'), 'a=3Db=20=C3=A9');
+  assert.equal(await run('qp-decode', 'a=3Db=20=C3=A9'), 'a=b é');
+  assert.equal(await run('qp-decode', 'soft=\r\nbreak'), 'softbreak');
+});
+
+test('hashes match Node crypto (incl. multi-block inputs)', async () => {
+  assert.equal(await run('md5', ''), 'd41d8cd98f00b204e9800998ecf8427e');
+  assert.equal(await run('md5', 'abc'), '900150983cd24fb0d6963f7d28e17f72');
+  assert.equal(await run('sha1', 'abc'), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+  assert.equal(await run('sha256', 'abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  for (const len of [1, 55, 56, 63, 64, 65, 119, 120, 1000]) {
+    const data = crypto.randomBytes(len);
+    assert.equal(s(await C.run('md5', data)), crypto.createHash('md5').update(data).digest('hex'), 'md5 len ' + len);
+    assert.equal(s(await C.run('sha512', data)), crypto.createHash('sha512').update(data).digest('hex'), 'sha512 len ' + len);
+  }
+});
+
+test('gzip / deflate round trip', async () => {
+  const data = b('hello hello hello hello');
+  const gz = await C.run('gzip', data);
+  assert.equal(gz[0], 0x1f);
+  assert.equal(s(await C.run('gunzip', gz)), 'hello hello hello hello');
+  assert.equal(s(await C.run('inflate', await C.run('deflate', data))), 'hello hello hello hello');
+  await assert.rejects(() => run('gunzip', 'definitely not gzip'));
+});
+
+test('jwt decode', async () => {
+  const tok = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  const out = JSON.parse(await run('jwt-decode', 'Bearer ' + tok));
+  assert.equal(out.header.alg, 'HS256');
+  assert.equal(out.payload.name, 'John Doe');
+  await assert.rejects(() => run('jwt-decode', 'a.b.c.d'));
+});
+
+test('smart decode peels layers', async () => {
+  let r = await C.autoDecode(b('%253Cscript%253Ealert(1)%253C%252Fscript%253E'));
+  assert.deepEqual(r.steps, ['url-decode', 'url-decode']);
+  assert.equal(s(r.bytes), '<script>alert(1)</script>');
+
+  const gzB64 = Buffer.from(await C.run('gzip', b('top secret top secret top secret'))).toString('base64');
+  r = await C.autoDecode(b(gzB64));
+  assert.deepEqual(r.steps, ['base64-decode', 'gunzip']);
+  assert.equal(s(r.bytes), 'top secret top secret top secret');
+
+  r = await C.autoDecode(b(Buffer.from(Buffer.from('admin:hunter2').toString('base64')).toString('hex')));
+  assert.deepEqual(r.steps, ['hex-decode', 'base64-decode']);
+  assert.equal(s(r.bytes), 'admin:hunter2');
+});
+
+test('smart decode leaves plain text and hashes alone', async () => {
+  assert.deepEqual((await C.autoDecode(b('hello world'))).steps, []);
+  assert.deepEqual((await C.autoDecode(b('Password123'))).steps, []);
+  assert.deepEqual((await C.autoDecode(b('d41d8cd98f00b204e9800998ecf8427e'))).steps, []);
+});
+
+test('every registered op has a unique id and runs on sample text without crashing the engine', async () => {
+  const ids = C.list.map((c) => c.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) {
+    try { await C.run(id, b('Hello 123')); } catch (e) { assert.ok(e instanceof Error); }
+  }
+});
