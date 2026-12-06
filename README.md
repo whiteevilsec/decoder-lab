@@ -1,12 +1,12 @@
 # Decoder Lab
 
-[![CI](https://github.com/[your-github-username]/decoder-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/[your-github-username]/decoder-lab/actions/workflows/ci.yml)
+[![CI](https://github.com/whiteevilsec/decoder-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/whiteevilsec/decoder-lab/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A free, Burp Suite Decoder-style encoder / decoder / hash tool that runs **100% in your browser**.
 No backend, no tracking, no uploads: paste a token, cookie or payload and peel it apart layer by layer.
 
-**Live demo:** https://[your-github-username].github.io/decoder-lab/
+**Live demo:** https://whiteevilsec.github.io/decoder-lab/
 
 ## Features
 
@@ -29,7 +29,7 @@ fragment, so only share them when the data is not sensitive.
 ## Run locally
 
 ```bash
-git clone https://github.com/[your-github-username]/decoder-lab.git
+git clone https://github.com/whiteevilsec/decoder-lab.git
 cd decoder-lab
 npm start          # serves http://localhost:8080  (python3 -m http.server)
 npm test           # runs the codec unit tests (Node >= 18)
@@ -39,7 +39,7 @@ npm test           # runs the codec unit tests (Node >= 18)
 
 1. Push this repo to GitHub (public).
 2. **Settings > Pages > Build and deployment**: Source = *Deploy from a branch*, Branch = `main`, folder = `/ (root)`.
-3. Wait about a minute. The site is live at `https://[your-github-username].github.io/decoder-lab/`.
+3. Wait about a minute. The site is live at `https://whiteevilsec.github.io/decoder-lab/`.
 
 ## Project layout
 
@@ -70,4 +70,4 @@ Then add a test in `tests/codecs.test.js`. Pull requests are welcome.
 
 ## License
 
-[MIT](LICENSE) (c) 2026 [Your Name]
+[MIT](LICENSE) (c) 2026 Rajnish Anand
