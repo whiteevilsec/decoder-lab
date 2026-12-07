@@ -34,7 +34,8 @@ main.wrap { padding-top: 20px; padding-bottom: 8px; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 label.inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 
-textarea { width: 100%; min-height: 110px; resize: vertical; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+/* Boxes grow with their content (app.js fitBox) between these limits, then scroll inside. */
+textarea { width: 100%; min-height: 110px; max-height: 60vh; resize: vertical; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
   background: var(--input-bg); color: var(--text); font: 13.5px/1.5 var(--mono); tab-size: 2; }
 textarea:focus, select:focus, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 textarea[readonly] { background: var(--panel-2); }

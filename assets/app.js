@@ -65,11 +65,36 @@
     };
   }
 
+  /**
+   * Make a box tall enough for its content. CSS min-height / max-height (110px .. 60% of the screen)
+   * keep it from getting tiny or taking over the page; past the max it scrolls inside. Dragging the
+   * corner still works until the content next changes.
+   */
+  function fitBox(ta) {
+    if (!ta.isConnected) return;
+    const y = window.scrollY; // collapsing to 'auto' for a moment can shorten the page; don't let it jump
+    ta.style.height = 'auto';
+    const cs = getComputedStyle(ta);
+    ta.style.height = ta.scrollHeight + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) + 'px';
+    if (window.scrollY !== y) window.scrollTo(window.scrollX, y);
+  }
+  const fitted = new WeakMap(); // box -> value it was last sized for, so unchanged boxes are skipped
+  function fitIfChanged(ta) {
+    if (!ta.isConnected || fitted.get(ta) === ta.value) return;
+    fitted.set(ta, ta.value);
+    fitBox(ta);
+  }
+  function fitAll() {
+    fitBox(inputEl);
+    refs.forEach((r) => fitBox(r.out));
+  }
+
   /* ---------- compute + paint ---------- */
   async function recompute() {
     const token = ++runId;
     let cur = null;
     let inputErr = null;
+    fitIfChanged(inputEl);
     try { cur = await parseInput(); } catch (e) { inputErr = e.message || String(e); }
     if (token !== runId) return;
     inputMeta.classList.toggle('err', !!inputErr);
@@ -90,11 +115,14 @@
     refs.forEach((r, i) => {
       const res = lastResults[i];
       r.card.classList.toggle('has-error', !!(res && res.error));
-      if (!res || res.skipped) { r.out.value = ''; r.meta.textContent = 'Waiting for a valid previous step.'; return; }
-      if (res.error) { r.out.value = ''; r.meta.textContent = res.error; return; }
-      const { shown, note } = render(res.bytes, state.steps[i].view);
-      r.out.value = shown;
-      r.meta.textContent = note;
+      if (!res || res.skipped) { r.out.value = ''; r.meta.textContent = 'Waiting for a valid previous step.'; }
+      else if (res.error) { r.out.value = ''; r.meta.textContent = res.error; }
+      else {
+        const { shown, note } = render(res.bytes, state.steps[i].view);
+        r.out.value = shown;
+        r.meta.textContent = note;
+      }
+      fitIfChanged(r.out);
     });
   }
 
@@ -312,6 +340,10 @@
     renderSteps();
     smartDecode();
   });
+
+  // A wider or taller window changes how much text fits per line and the 60% limit: resize the boxes again.
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitAll, 150); });
 
   // Opening another share link in an already-open tab only changes the hash: reload the state then.
   window.addEventListener('hashchange', () => {
