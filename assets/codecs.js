@@ -358,8 +358,54 @@
       try { return parseJson(text(b64decode(p))); }
       catch (e) { return fail(`JWT ${name} is not valid Base64URL JSON`); }
     };
-    const out = new Map([['header', part(parts[0], 'header')], ['payload', part(parts[1], 'payload')], ['signature', parts[2] || '']]);
+    const payload = part(parts[1], 'payload');
+    const out = new Map([['header', part(parts[0], 'header')], ['payload', payload], ['signature', parts[2] || '']]);
+    const times = jwtTimes(payload, Date.now());
+    if (times.size) out.set('times', times);
     return toBytes(stringifyJson(out, 2));
+  }
+
+  /**
+   * Readable versions of the payload's Unix timestamps (exp, iat, nbf, auth_time), shown in the
+   * user's own time zone with how long ago / how long left. Kept as a separate "times" part so
+   * the payload is untouched and re-signing (which reads only header + payload) is unaffected.
+   */
+  const TIME_CLAIMS = [['iat', 'issued at'], ['auth_time', 'login time'], ['nbf', 'not before'], ['exp', 'expires']];
+  const DATE_FMT = typeof Intl === 'object' ? new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true, timeZoneName: 'short',
+  }) : null;
+  /** "2 hours 5 minutes", "3 days 4 hours", "45 seconds": the biggest unit plus the next one down. */
+  const UNITS = [[31536000, 'year'], [2592000, 'month'], [86400, 'day'], [3600, 'hour'], [60, 'minute'], [1, 'second']];
+  function howLong(ms) {
+    const sec = Math.floor(Math.abs(ms) / 1000);
+    const say = (n, name) => n + ' ' + name + (n === 1 ? '' : 's');
+    const i = Math.max(0, UNITS.findIndex(([u]) => sec >= u));
+    const [size, name] = UNITS[i];
+    const n = Math.floor(sec / size);
+    const next = UNITS[i + 1];
+    const rest = next ? Math.floor((sec - n * size) / next[0]) : 0;
+    return say(n, name) + (rest ? ' ' + say(rest, next[1]) : '');
+  }
+  function jwtTimes(payload, now) {
+    const times = new Map();
+    if (!isObj(payload) || !DATE_FMT) return times;
+    for (const [claim, meaning] of TIME_CLAIMS) {
+      const v = payload.get(claim);
+      if (!(v instanceof RawNum)) continue;
+      const secs = Number(v.s);
+      // NumericDate is seconds; skip negatives and values that look like milliseconds or are out of range.
+      if (!Number.isFinite(secs) || secs < 0 || secs >= 1e11) continue;
+      const when = secs * 1000;
+      const diff = when - now;
+      const ago = howLong(diff);
+      let rel;
+      if (claim === 'exp') rel = diff <= 0 ? `EXPIRED ${ago} ago` : `still valid, expires in ${ago}`;
+      else if (claim === 'nbf') rel = diff > 0 ? `NOT VALID YET, starts in ${ago}` : `started ${ago} ago`;
+      else rel = diff > 0 ? `in ${ago} (in the future)` : `${ago} ago`;
+      const date = DATE_FMT.format(new Date(when)).replace(/\b(am|pm)\b/, (m) => m.toUpperCase());
+      times.set(`${claim} (${meaning})`, `${date} (${rel})`);
+    }
+    return times;
   }
   const jsonBeautify = (b) => toBytes(stringifyJson(parseJson(text(b)), 2));
   const jsonMinify = (b) => toBytes(stringifyJson(parseJson(text(b)), 0));

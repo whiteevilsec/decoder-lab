@@ -123,6 +123,43 @@ test('jwt decode', async () => {
   await assert.rejects(() => run('jwt-decode', 'a.b.c.d'));
 });
 
+test('jwt decode: readable times for exp / iat / nbf / auth_time, payload untouched', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const tokenWith = (payload) => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify(payload)).toString('base64url') + '.';
+  const payload = { sub: 'x', iat: now - 3 * 3600, auth_time: now - 90, nbf: now + 2 * 3600 + 300, exp: 1765142400 };
+  const tok = tokenWith(payload);
+  const out = JSON.parse(await run('jwt-decode', tok));
+  assert.deepEqual(out.payload, payload); // original numbers stay as they are
+  assert.deepEqual(Object.keys(out.times), ['iat (issued at)', 'auth_time (login time)', 'nbf (not before)', 'exp (expires)']);
+  assert.match(out.times['iat (issued at)'], /\(3 hours ago\)$/);
+  assert.match(out.times['auth_time (login time)'], /\(1 minute 30 seconds ago\)$/);
+  assert.match(out.times['nbf (not before)'], /NOT VALID YET, starts in 2 hours (4|5) minutes/);
+  // 1765142400 = 7 Dec 2025 21:20:00 UTC; shown in local time, so check the date via Date
+  const expected = new Date(1765142400000);
+  assert.match(out.times['exp (expires)'], /EXPIRED .* ago\)$/);
+  assert.ok(out.times['exp (expires)'].includes(String(expected.getFullYear())));
+  assert.match(out.times['exp (expires)'], /^\d{1,2} [A-Z][a-z]{2,3} \d{4}, \d{1,2}:\d{2}:\d{2} (AM|PM) /);
+
+  // still valid / already started
+  const live = JSON.parse(await run('jwt-decode', tokenWith({ nbf: now - 60, exp: now + 2700 })));
+  assert.match(live.times['exp (expires)'], /still valid, expires in 4[45] minutes/);
+  assert.match(live.times['nbf (not before)'], /started 1 minute( \d+ seconds?)? ago/);
+  assert.match(JSON.parse(await run('jwt-decode', tokenWith({ exp: now - 1 }))).times['exp (expires)'], /EXPIRED/);
+
+  // no time claims, non-object payload, or bad values: no "times" part, and nothing crashes
+  for (const p of [{ a: 1 }, 'str', [1], { exp: 'tomorrow', iat: -5, nbf: 1765142400000, auth_time: null }]) {
+    const d = JSON.parse(await run('jwt-decode', tokenWith(p)));
+    assert.equal('times' in d, false, JSON.stringify(p));
+  }
+
+  // re-signing the decode output ignores "times": same token comes back
+  const decoded = await run('jwt-decode', tok);
+  assert.match(decoded, /"times"/);
+  assert.equal(s(await C.run('jwt-encode-none', b(decoded))), tok);
+  const signed = s(await C.run('jwt-sign-hs256', b(decoded), { key: 'k' }));
+  assert.equal(Buffer.from(signed.split('.')[1], 'base64url').toString(), JSON.stringify(payload));
+});
+
 test('smart decode peels layers', async () => {
   let r = await C.autoDecode(b('%253Cscript%253Ealert(1)%253C%252Fscript%253E'));
   assert.deepEqual(r.steps, ['url-decode', 'url-decode']);

@@ -16,6 +16,8 @@ No backend, no tracking, no uploads: paste a token, cookie or payload and peel i
 - **Decode / Encode / Hash / Transform** operations:
   URL, Base64, Base64URL, Base32, Hex, Binary, Octal, Decimal, HTML entities, Unicode and `\x` escapes,
   Quoted-Printable, JWT, Gzip / Zlib / raw Deflate, MD5, SHA-1/256/384/512, ROT13/ROT47, JSON beautify/minify, ...
+- **Readable JWT times**: JWT decode adds a `times` part that turns `exp`, `iat`, `nbf` and `auth_time` into your
+  local date and time, with "EXPIRED 3 hours ago" / "still valid, expires in 45 minutes". The payload itself is not changed.
 - **JWT encode / sign**: decode a token, edit its payload, then re-sign it with HS256 / HS384 / HS512 and your key,
   or build an unsigned `alg: none` token for testing. Keys are never put in share links.
 - **Binary-safe**: work on raw bytes; switch any output to a **hex dump** view.
